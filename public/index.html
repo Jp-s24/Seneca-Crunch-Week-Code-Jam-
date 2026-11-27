@@ -865,7 +865,7 @@
   // Site owner settings. The Firebase config is loaded automatically from Firebase Hosting.
   const AI_CONFIG = {
     sdkVersion: "12.19.0",                 // Firebase JS SDK version loaded from Google's CDN
-    models: ["gemini-3.8-flash", "gemini-3.5-flash-lite"], // tried in order
+    models: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"], // tried in order (fast models; tested Nov 2026)
     recaptchaSiteKey: "6Lf_dzUuAAAAAPfYJ9Q9LVgNTRKhudY8CYzBEmHf", // reCAPTCHA Enterprise site key for App Check (public by design)
     firebaseConfig: {                      // public web-app config (safe to publish; access is protected by App Check)
       apiKey: "AIzaSyApnct3np5aQ_yB6UazCFJNmKF6-rSG6Ko",
@@ -1016,13 +1016,16 @@ ${text ? `\nThe student wrote:\n"""${text.slice(0, 20000)}"""` : ""}`;
     let lastErr;
     for (const name of AI_CONFIG.models){
       try {
-        const res = await getModel(name).generateContent(parts);
+        const res = await Promise.race([
+          getModel(name).generateContent(parts),
+          new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("timeout"), {code:"timeout"})), 40000))
+        ]);
         const out = res.response.text();
         const m = out.match(/\[[\s\S]*\]/);
         return m ? JSON.parse(m[0]) : [];
       } catch (e){
         lastErr = e;
-        if (!/not.?found|404|not supported|unsupported model|invalid model/i.test(String(e?.message || e))) throw e;
+        if (/app.?check|attestation|recaptcha|quota|resource.?exhausted|429|permission|api-not-enabled/i.test(String(e?.code || "") + String(e?.message || e))) throw e;
       }
     }
     throw lastErr;
@@ -1036,6 +1039,7 @@ ${text ? `\nThe student wrote:\n"""${text.slice(0, 20000)}"""` : ""}`;
     if (/app.?check|attestation|recaptcha/i.test(m)) return {msg:"The AI assistant isn't fully set up yet (security check). Please add your exam manually for now.", fallback:true};
     if (/quota|resource.?exhausted|429|rate/i.test(m)) return {msg:"The AI is busy right now. Wait a minute and try again, or add it manually.", fallback:true};
     if (/permission|disabled|not been used|not enabled|403|api-not-enabled/i.test(m)) return {msg:"The AI assistant isn't switched on for this site yet. Please add your exam manually for now.", fallback:true};
+    if (/timeout|deadline|503|overloaded|unavailable/i.test(m)) return {msg:"The AI is taking too long right now. Try again in a moment, or add it manually.", fallback:true};
     if (/import|dynamically imported|failed to fetch|network/i.test(m)) return {msg:"Couldn't reach the AI. Check your internet connection and try again.", fallback:true};
     if (/Couldn't read/.test(m)) return {msg:e.message};
     if (/JSON/.test(m)) return {msg:"The AI's answer came back garbled. Try again."};
@@ -1058,7 +1062,7 @@ ${text ? `\nThe student wrote:\n"""${text.slice(0, 20000)}"""` : ""}`;
     return {
       id: x.id || uid(), code: String(x.code || "Course").slice(0, 30).toUpperCase(), name: String(x.name || "Exam").slice(0, 60),
       date: x.date, time: /^\d{2}:\d{2}$/.test(x.time || "") ? x.time : "09:00", where: w, place: String(x.place || "").slice(0, 60),
-      weight: x.weight != null && x.weight !== "" && !isNaN(x.weight) ? String(x.weight) : "", lead: x.lead || "auto", prof: String(x.prof || "").slice(0, 60),
+      weight: (() => { const n = parseFloat(String(x.weight ?? "").replace(/[^\d.]/g, "")); return isFinite(n) && n > 0 && n <= 100 ? String(n) : ""; })(), lead: x.lead || "auto", prof: String(x.prof || "").slice(0, 60),
       notes: String(x.notes || "").slice(0, 300), reminders: Array.isArray(x.reminders) ? x.reminders : [],
       emailed: !!x.emailed, booked: !!x.booked, studying: !!x.studying, done: !!x.done
     };
